@@ -1,0 +1,49 @@
+name: mkstudio-goclaw
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: mkstudio
+      POSTGRES_DB: mkstudio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - ./state/postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U mkstudio -d mkstudio]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  goclaw:
+    image: ${GOCLAW_IMAGE:?set GOCLAW_IMAGE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:18791:18790
+    environment:
+      GOCLAW_HOST: 0.0.0.0
+      GOCLAW_PORT: 18790
+      GOCLAW_CONFIG: /app/data/config.json
+      GOCLAW_SKILLS_DIR: /app/skills
+      GOCLAW_ALLOWED_ORIGINS: https://mkstudio.io.vn,https://www.mkstudio.io.vn
+      GOCLAW_GATEWAY_TOKEN: ${GOCLAW_GATEWAY_TOKEN:?set GOCLAW_GATEWAY_TOKEN}
+      GOCLAW_ENCRYPTION_KEY: ${GOCLAW_ENCRYPTION_KEY:?set GOCLAW_ENCRYPTION_KEY}
+      GOCLAW_POSTGRES_DSN: postgres://mkstudio:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/mkstudio?sslmode=disable
+    volumes:
+      - ./state/data:/app/data
+      - ./state/workspace:/app/workspace
+      - ./state/workspace:/app/.goclaw
+      - ./state/skills:/app/skills
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    mem_limit: 768m
+    pids_limit: 200
+    restart: unless-stopped
