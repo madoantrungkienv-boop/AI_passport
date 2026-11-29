@@ -61,13 +61,32 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          : "${DEPLOY_KEY:?}" "${KNOWN_HOSTS:?}"
+          for name in DEPLOY_KEY KNOWN_HOSTS IMAGE_REF; do
+            if [[ -z ${!name} ]]; then
+              echo "::error::Missing $name. Check the repository secret VPS_DEPLOY_KEY, repository variable VPS_KNOWN_HOSTS, and the build image output."
+              exit 1
+            fi
+          done
           umask 077
           temp=$(mktemp -d)
           trap 'rm -rf -- "$temp"' EXIT
           printf '%s\n' "$DEPLOY_KEY" > "$temp/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
-          printf '%s\n' "$GHCR_TOKEN" | ssh -i "$temp/key" \
+          if ! ssh-keygen -y -P '' -f "$temp/key" >/dev/null 2>&1; then
+            echo '::error::VPS_DEPLOY_KEY is not a readable OpenSSH private key with an empty passphrase.'
+            exit 1
+          fi
+          if ! ssh-keygen -F '[103.97.126.35]:2018' -f "$temp/known_hosts" >/dev/null; then
+            echo '::error::VPS_KNOWN_HOSTS is missing the host entry for [103.97.126.35]:2018.'
+            exit 1
+          fi
+          if printf '%s\n' "$GHCR_TOKEN" | ssh -i "$temp/key" \
             -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$temp/known_hosts" -p 2018 \
-            kien@103.97.126.35 "$IMAGE_REF $GITHUB_ACTOR"
+            kien@103.97.126.35 "$IMAGE_REF $GITHUB_ACTOR"; then
+            exit 0
+          else
+            code=$?
+            echo "::error::SSH or the VPS deployment script returned exit code $code."
+            exit "$code"
+          fi
