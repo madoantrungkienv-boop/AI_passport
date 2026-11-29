@@ -16,6 +16,8 @@ concurrency:
 jobs:
   image:
     runs-on: ubuntu-latest
+    outputs:
+      image-ref: ${{ steps.image.outputs.image-ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,4 +41,33 @@ jobs:
           docker run --rm "$IMAGE:$GITHUB_SHA" version
           docker push "$IMAGE:$GITHUB_SHA"
           image_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          printf 'image-ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
           printf 'Image: `%s`\n' "$image_ref" >> "$GITHUB_STEP_SUMMARY"
+
+  production:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: image
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Deploy image on VPS
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image-ref }}
+          DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_KEY:?}" "${KNOWN_HOSTS:?}"
+          umask 077
+          temp=$(mktemp -d)
+          trap 'rm -rf -- "$temp"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$temp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$temp/known_hosts"
+          printf '%s\n' "$GHCR_TOKEN" | ssh -i "$temp/key" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$temp/known_hosts" -p 2018 \
+            kien@103.97.126.35 "$IMAGE_REF $GITHUB_ACTOR"
