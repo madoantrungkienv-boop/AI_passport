@@ -1,0 +1,10 @@
+services:
+  goclaw:
+    image: ${GOCLAW_IMAGE:?set GOCLAW_IMAGE}
+    ports: !override
+      - "127.0.0.1:18790:18790"
+
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
